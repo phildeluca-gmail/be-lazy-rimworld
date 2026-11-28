@@ -115,12 +115,14 @@ namespace BeLazy.UI
             List<BedFixer.Row> fresh = BedFixer.BuildPlan(alert, map);
             int changed = 0;
             int notFixed = 0;
+            var notFixedLines = new List<string>();
             for (int i = 0; i < rows.Count; i++)
             {
                 BedFixer.Row shown = rows[i];
                 if (shown.NewBed == null)
                 {
                     notFixed++;
+                    notFixedLines.Add(shown.PawnName + ": " + shown.Why);
                     Core.Logger.Message("Make arrangements: " + shown.PawnName + " not fixed - " + shown.Why
                         + " (was: " + shown.Problem + ", " + shown.OldBedText + ")");
                     continue;
@@ -137,6 +139,7 @@ namespace BeLazy.UI
                 if (now == null || now.NewBed != shown.NewBed)
                 {
                     notFixed++;
+                    notFixedLines.Add(shown.PawnName + ": the plan changed since the preview");
                     Core.Logger.Message("Make arrangements: " + shown.PawnName + " skipped - the planned bed "
                         + (shown.NewBed.LabelShort ?? "bed") + " " + shown.NewBed.Position
                         + " no longer holds ("
@@ -148,6 +151,7 @@ namespace BeLazy.UI
                 if (skip != null)
                 {
                     notFixed++;
+                    notFixedLines.Add(shown.PawnName + ": " + skip);
                     Core.Logger.Message("Make arrangements: " + shown.PawnName + " skipped - " + skip);
                     continue;
                 }
@@ -156,7 +160,9 @@ namespace BeLazy.UI
                     + " " + shown.NewBed.Position + " on " + BedFixer.MapText(map) + " - " + shown.Why
                     + "; old bed: " + shown.OldBedText);
             }
-            Core.Logger.Message("Make arrangements finished: " + changed + " changed, " + notFixed + " not fixed");
+            Core.Logger.Message("Make arrangements finished: " + changed + " changed, " + BedFixer.RemainText(notFixed));
+            Messages.Message("Make arrangements: " + BedFixer.Summary(changed, notFixedLines, null),
+                notFixed > 0 ? MessageTypeDefOf.RejectInput : MessageTypeDefOf.NeutralEvent, false);
             alert.RefreshNow();
         }
 

@@ -236,13 +236,15 @@ namespace BeLazy.Sleep
         }
 
         // A pawn who may be kicked out of a bed for 'pawn' and 'partner': on
-        // this map, not already moved, not flagged itself, partner of neither.
-        private static bool KickableOwner(Pawn owner, Pawn pawn, Pawn partner, Map map, HashSet<Pawn> kicked, HashSet<Pawn> flaggedSet)
+        // this map, not already moved, not flagged itself, partner of neither,
+        // and the kick drops no downed pawn out of the bed.
+        private static bool KickableOwner(Pawn owner, Building_Bed bed, Pawn pawn, Pawn partner, Map map, HashSet<Pawn> kicked, HashSet<Pawn> flaggedSet)
         {
-            return owner != pawn && owner != partner && !owner.Dead && !owner.Destroyed && owner.Spawned && owner.Map == map
+            return owner != null && owner != pawn && owner != partner && !owner.Dead && !owner.Destroyed && owner.Spawned && owner.Map == map
                 && !kicked.Contains(owner) && !flaggedSet.Contains(owner)
                 && !IsLovePartner(owner, pawn) && !IsLovePartner(owner, partner)
-                && !IsLovePartner(pawn, owner) && !IsLovePartner(partner, owner);
+                && !IsLovePartner(pawn, owner) && !IsLovePartner(partner, owner)
+                && !DropsDownedSleeper(bed, owner);
         }
 
         // Executes one planned row. Returns null on success, else why it was skipped.
@@ -320,19 +322,22 @@ namespace BeLazy.Sleep
 
         // Fix for one pawn only (per-person Fix button in the Bed problems
         // window). No preview; kicks apply and are logged like the full run.
-        public static string RunFor(Alert_BedProblems alert, Map map, Pawn pawn)
+        // 'remaining' is the not-fixed count, so the caller can pick the message style.
+        public static string RunFor(Alert_BedProblems alert, Map map, Pawn pawn, out int remaining)
         {
             alert.RefreshNow();
             List<Row> rows = BuildPlan(alert, map, pawn);
             Core.Logger.Message("Make arrangements (one pawn) started for " + pawn.LabelShort + ": " + rows.Count + " rows planned");
             int changed = 0;
             int notFixed = 0;
+            var notFixedLines = new List<string>();
             for (int i = 0; i < rows.Count; i++)
             {
                 Row r = rows[i];
                 if (r.NewBed == null)
                 {
                     notFixed++;
+                    notFixedLines.Add(r.PawnName + ": " + r.Why);
                     Core.Logger.Message("Make arrangements: " + r.PawnName + " not fixed - " + r.Why
                         + " (was: " + r.Problem + ", " + r.OldBedText + ")");
                     continue;
@@ -341,6 +346,7 @@ namespace BeLazy.Sleep
                 if (skip != null)
                 {
                     notFixed++;
+                    notFixedLines.Add(r.PawnName + ": " + skip);
                     Core.Logger.Message("Make arrangements: " + r.PawnName + " skipped - " + skip);
                     continue;
                 }
@@ -348,16 +354,95 @@ namespace BeLazy.Sleep
                 Core.Logger.Message("Make arrangements: " + r.PawnName + " claimed " + (r.NewBed.LabelShort ?? "bed")
                     + " " + r.NewBed.Position + " on " + MapText(map) + " - " + r.Why + "; old bed: " + r.OldBedText);
             }
-            Core.Logger.Message("Make arrangements (one pawn) finished for " + pawn.LabelShort + ": " + changed + " changed, " + notFixed + " not fixed");
+            Core.Logger.Message("Make arrangements (one pawn) finished for " + pawn.LabelShort + ": " + changed + " changed, " + RemainText(notFixed));
             alert.RefreshNow();
-            return changed + " changed, " + notFixed + " not fixed";
+            remaining = notFixed;
+            return Summary(changed, notFixedLines, pawn.LabelShortCap);
+        }
+
+        // "1 problem remains" / "N problems remain" (order 2026-11-26).
+        public static string RemainText(int n)
+        {
+            return n + (n == 1 ? " problem remains" : " problems remain");
+        }
+
+        // Player message text: counts, then each not-fixed pawn with its reason
+        // (capped at 3, then "+N more"). A lone not-fixed line for the pawn the
+        // message is already about drops the name.
+        public static string Summary(int changed, List<string> notFixedLines, string aboutName)
+        {
+            string text = changed + " changed, " + RemainText(notFixedLines.Count);
+            if (notFixedLines.Count == 0)
+            {
+                return text;
+            }
+            if (notFixedLines.Count == 1 && aboutName != null && notFixedLines[0].StartsWith(aboutName + ": "))
+            {
+                return text + ": " + notFixedLines[0].Substring(aboutName.Length + 2);
+            }
+            const int cap = 3;
+            var shown = new List<string>();
+            for (int i = 0; i < notFixedLines.Count && i < cap; i++)
+            {
+                shown.Add(notFixedLines[i]);
+            }
+            text += ": " + string.Join("; ", shown.ToArray());
+            if (notFixedLines.Count > cap)
+            {
+                text += "; +" + (notFixedLines.Count - cap) + " more";
+            }
+            return text;
+        }
+
+        // True when removing 'leaving' from bed's owners would throw a downed
+        // pawn out of it. A sleeping slot is the owner's index in the owners
+        // list (Building_Bed.IsOwner), and CanUseBedNow fails a non-medical bed
+        // whose lying slot differs from the assigned one, so the leaving pawn
+        // itself (if lying there) and every owner after it lose their place.
+        private static bool DropsDownedSleeper(Building_Bed bed, Pawn leaving)
+        {
+            List<Pawn> owners = bed.OwnersForReading;
+            int from = owners.IndexOf(leaving);
+            if (from < 0)
+            {
+                return false;
+            }
+            for (int j = from; j < owners.Count; j++)
+            {
+                Pawn o = owners[j];
+                if (o != null && o.Downed && o.CurrentBed() == bed)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static string PawnSkipReason(Pawn pawn)
         {
+            // A downed pawn is fixed like any other: claiming a bed is an
+            // ownership change only (Pawn_Ownership.ClaimBedIfNonMedical), it
+            // neither moves the pawn nor needs it upright (Q83, 2026-11-25).
+            // A downed pawn lying in a medical bed is left alone.
             if (pawn.Downed)
             {
-                return "the pawn is downed";
+                Building_Bed lying = pawn.CurrentBed();
+                if (lying != null && lying.Medical)
+                {
+                    Core.Logger.Message("Make arrangements: " + pawn.LabelShort + " is downed in a medical bed "
+                        + (lying.LabelShort ?? "bed") + " " + lying.Position + "; left alone");
+                    return "the pawn is lying in a medical bed";
+                }
+            }
+            // Moving the claim off the bed a downed pawn lies in, or shifting a
+            // downed bedmate's slot, ends that pawn's lying-down job and drops
+            // it on the floor (RestUtility.CanUseBedNow, Toils_Bed.FailOnBedNoLongerUsable).
+            Building_Bed owned = pawn.ownership?.OwnedBed;
+            if (owned != null && DropsDownedSleeper(owned, pawn))
+            {
+                Core.Logger.Message("Make arrangements: " + pawn.LabelShort + " left alone - moving its claim would drop a downed pawn out of "
+                    + (owned.LabelShort ?? "bed") + " " + owned.Position);
+                return pawn.Downed && pawn.CurrentBed() == owned ? "the pawn is downed in bed" : "a downed bedmate would be dropped out of bed";
             }
             if (pawn.InMentalState)
             {
@@ -409,7 +494,7 @@ namespace BeLazy.Sleep
                 }
                 foreach (Pawn owner in bed.OwnersForReading)
                 {
-                    if (!KickableOwner(owner, pawn, partner, map, kicked, flaggedSet))
+                    if (!KickableOwner(owner, bed, pawn, partner, map, kicked, flaggedSet))
                     {
                         continue;
                     }
@@ -446,6 +531,10 @@ namespace BeLazy.Sleep
                 {
                     continue;
                 }
+                if (partnerOwn != null && DropsDownedSleeper(partnerOwn, partner))
+                {
+                    continue;
+                }
                 Building_Bed best = null;
                 Pawn bestVictim = null;
                 long bestScore = long.MaxValue;
@@ -473,7 +562,7 @@ namespace BeLazy.Sleep
                     var tmp = new HashSet<Pawn>(kicked);
                     if (owners == 1)
                     {
-                        if (!KickableOwner(victim, pawn, partner, map, kicked, flaggedSet))
+                        if (!KickableOwner(victim, bed, pawn, partner, map, kicked, flaggedSet))
                         {
                             continue;
                         }

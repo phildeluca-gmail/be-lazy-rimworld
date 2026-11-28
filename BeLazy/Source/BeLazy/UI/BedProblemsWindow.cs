@@ -125,12 +125,14 @@ namespace BeLazy.UI
                 if (target.Map != fixMap)
                 {
                     Core.Logger.Message("Fix skipped for " + target.LabelShort + ": the pawn is not on the current map");
-                    Messages.Message(target.LabelShort + ": not fixed, the pawn is not on the current map", MessageTypeDefOf.RejectInput, false);
+                    Messages.Message(target.LabelShort + ": 0 changed, " + BedFixer.RemainText(1) + ": the pawn is not on the current map", MessageTypeDefOf.RejectInput, false);
                 }
                 else
                 {
-                    string result = BedFixer.RunFor(alert, fixMap, target);
-                    Messages.Message(target.LabelShort + ": " + result, MessageTypeDefOf.NeutralEvent, false);
+                    int remaining;
+                    string result = BedFixer.RunFor(alert, fixMap, target, out remaining);
+                    Messages.Message(target.LabelShort + ": " + result,
+                        remaining > 0 ? MessageTypeDefOf.RejectInput : MessageTypeDefOf.NeutralEvent, false);
                 }
                 lastRefreshFrame = -9999;
                 return;
