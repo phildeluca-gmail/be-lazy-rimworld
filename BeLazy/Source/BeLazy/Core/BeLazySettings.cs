@@ -10,12 +10,14 @@ namespace BeLazy.Core
     {
         public bool verboseLogging = true;
         public bool bedAlertEnabled = true;
+        public bool autoClaimBeds = true;
 
         public override void ExposeData()
         {
             base.ExposeData();
             Scribe_Values.Look(ref verboseLogging, "verboseLogging", true);
             Scribe_Values.Look(ref bedAlertEnabled, "bedAlertEnabled", true);
+            Scribe_Values.Look(ref autoClaimBeds, "autoClaimBeds", true);
 
             // Same trap RimWar Odds' settings hit - a saved "on" reads as
             // off until the settings window is opened unless it is synced
@@ -34,6 +36,9 @@ namespace BeLazy.Core
 
             listing.CheckboxLabeled("Bed problems alert", ref bedAlertEnabled,
                 "Alert listing colonists on the current map with no owned bed, or one outdoors or on another map.");
+
+            listing.CheckboxLabeled("Claim beds on return", ref autoClaimBeds,
+                "When a colonist or slave arrives on a map, claim a free bed and rejoin a partner's double bed (bl-architecture.md 13).");
 
             listing.End();
         }

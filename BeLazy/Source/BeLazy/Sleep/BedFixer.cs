@@ -199,7 +199,7 @@ namespace BeLazy.Sleep
             return m.Parent != null ? m.Parent.LabelCap.ToString() : m.ToString();
         }
 
-        private static bool IsLovePartner(Pawn a, Pawn b)
+        internal static bool IsLovePartner(Pawn a, Pawn b)
         {
             if (a == null || b == null || a.relations == null)
             {
@@ -215,7 +215,7 @@ namespace BeLazy.Sleep
             return false;
         }
 
-        private static List<Pawn> PartnersOf(Pawn pawn, Map map)
+        internal static List<Pawn> PartnersOf(Pawn pawn, Map map)
         {
             var partners = new List<Pawn>();
             if (pawn.relations == null)
@@ -399,7 +399,7 @@ namespace BeLazy.Sleep
         // list (Building_Bed.IsOwner), and CanUseBedNow fails a non-medical bed
         // whose lying slot differs from the assigned one, so the leaving pawn
         // itself (if lying there) and every owner after it lose their place.
-        private static bool DropsDownedSleeper(Building_Bed bed, Pawn leaving)
+        internal static bool DropsDownedSleeper(Building_Bed bed, Pawn leaving)
         {
             List<Pawn> owners = bed.OwnersForReading;
             int from = owners.IndexOf(leaving);
@@ -418,7 +418,7 @@ namespace BeLazy.Sleep
             return false;
         }
 
-        private static string PawnSkipReason(Pawn pawn)
+        internal static string PawnSkipReason(Pawn pawn)
         {
             // A downed pawn is fixed like any other: claiming a bed is an
             // ownership change only (Pawn_Ownership.ClaimBedIfNonMedical), it
@@ -627,7 +627,7 @@ namespace BeLazy.Sleep
 
         // Section 13.2 checks. Returns null when the bed fits, else the reason it
         // does not. 'kicked' owners are treated as already gone.
-        private static string BedUnfit(Pawn pawn, Building_Bed bed, Map map, Dictionary<Building_Bed, List<Pawn>> taken, HashSet<Pawn> kicked)
+        internal static string BedUnfit(Pawn pawn, Building_Bed bed, Map map, Dictionary<Building_Bed, List<Pawn>> taken, HashSet<Pawn> kicked)
         {
             if (!bed.Spawned || bed.Map != map)
             {
