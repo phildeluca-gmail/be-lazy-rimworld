@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Text;
 using BeLazy.Core;
+using BeLazy.Sleep;
 using BeLazy.UI;
 using RimWorld;
 using UnityEngine;
@@ -279,6 +280,12 @@ namespace BeLazy.Alerts
                 string where = bed.Map == null ? "no map" : (bed.Map.Parent?.LabelCap.ToString() ?? bed.Map.ToString());
                 return "bed on map " + where;
             }
+            // Same order as Problem(): an outdoor bedroll is "bed outdoors".
+            Room room = bed.GetRoom();
+            if (room != null && !room.PsychologicallyOutdoors && BedFixer.IsBedroll(bed))
+            {
+                return "sleeps in a bedroll";
+            }
             return "bed outdoors";
         }
 
@@ -297,6 +304,19 @@ namespace BeLazy.Alerts
             if (room == null || room.PsychologicallyOutdoors)
             {
                 return "owned bed is outdoors";
+            }
+            // Q192 (bl-architecture.md section 17): a bedroll owner while a free
+            // unowned non-medical bed that pawn may use exists on this map.
+            // Q193 (option A): partners sharing a double bedroll are always
+            // flagged; the fix moves them only together into a free double bed.
+            Pawn rollPartner = BedFixer.SharedBedrollPartner(pawn, map);
+            if (rollPartner != null)
+            {
+                return "shares a bedroll with partner " + rollPartner.LabelShort;
+            }
+            if (BedFixer.IsBedroll(bed) && BedFixer.FreeBedFor(pawn, map) != null)
+            {
+                return "owns a bedroll while a free bed exists";
             }
             return null;
         }

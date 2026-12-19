@@ -59,7 +59,25 @@ namespace BeLazy.Sleep
                     flaggedInfo[fp] = new string[] { flagged.EntryName(i), flagged.EntryProblem(i) };
                 }
             }
+            // Q193: couples sharing a double bedroll are planned first, so a
+            // single pawn's nearest-bed pick never takes the only free double bed.
+            var order = new List<int>();
             for (int i = 0; i < flagged.EntryCount; i++)
+            {
+                Pawn fp = flagged.EntryPawn(i);
+                if (fp != null && fp.Spawned && fp.Map == map && SharedBedrollPartner(fp, map) != null)
+                {
+                    order.Add(i);
+                }
+            }
+            for (int i = 0; i < flagged.EntryCount; i++)
+            {
+                if (!order.Contains(i))
+                {
+                    order.Add(i);
+                }
+            }
+            foreach (int i in order)
             {
                 Pawn pawn = flagged.EntryPawn(i);
                 if (pawn == null || pawn.Dead || pawn.Destroyed || !pawn.Spawned || pawn.Map != map)
@@ -91,20 +109,46 @@ namespace BeLazy.Sleep
                 string reason;
                 Pawn kick = null;
                 Pawn mover = null;
-                Building_Bed bed = PartnerBed(pawn, map, taken, kicked, plannedBed, out reason);
-                if (bed == null)
+                Building_Bed bed = null;
+                // Q193 (bl-architecture.md section 17): partners sharing a double
+                // bedroll move only into a free double bed, together, never split.
+                Pawn rollPartner = SharedBedrollPartner(pawn, map);
+                if (rollPartner != null)
                 {
-                    bed = PartnerKickBed(pawn, map, taken, kicked, plannedBed, flaggedSet, out kick, out reason);
+                    Building_Bed dbl = rollPartner.Downed || rollPartner.InMentalState || rollPartner.ownership == null || done.Contains(rollPartner)
+                        || DropsDownedSleeper(rollPartner.ownership.OwnedBed, rollPartner)
+                        ? null : FreeDoubleBed(pawn, rollPartner, map, taken, kicked);
+                    if (dbl == null)
+                    {
+                        row.Why = "no free double bed";
+                        continue;
+                    }
+                    bed = dbl;
+                    mover = rollPartner;
+                    reason = "moves with partner " + rollPartner.LabelShort + " into a free double bed";
                 }
-                if (bed == null)
+                else
                 {
-                    bed = CoupleBed(pawn, map, taken, kicked, done, flaggedSet, out kick, out mover, out reason);
-                }
-                if (bed == null)
-                {
-                    bed = NearestFreeBed(pawn, map, taken, kicked);
-                    reason = old == null ? "no owned bed: nearest free bed"
-                        : (old.Map != map ? "bed was on another map: nearest free bed" : "bed was outdoors: nearest free indoor bed");
+                    // Q192: when a free unowned real bed exists, a bedroll is no fix
+                    // (the alert would flag the pawn again), so partner and couple
+                    // moves skip bedrolls too.
+                    bool avoidBedrolls = FreeBedFor(pawn, map) != null;
+                    bed = PartnerBed(pawn, map, taken, kicked, plannedBed, avoidBedrolls, out reason);
+                    if (bed == null)
+                    {
+                        bed = PartnerKickBed(pawn, map, taken, kicked, plannedBed, flaggedSet, avoidBedrolls, out kick, out reason);
+                    }
+                    if (bed == null)
+                    {
+                        bed = CoupleBed(pawn, map, taken, kicked, done, flaggedSet, avoidBedrolls, out kick, out mover, out reason);
+                    }
+                    if (bed == null)
+                    {
+                        bed = NearestFreeBed(pawn, map, taken, kicked);
+                        reason = old == null ? "no owned bed: nearest free bed"
+                            : (old.Map != map ? "bed was on another map: nearest free bed"
+                                : (IsBedroll(old) && !IsOutdoors(old) ? "bedroll: nearest free bed" : "bed was outdoors: nearest free indoor bed"));
+                    }
                 }
                 if (bed == null)
                 {
@@ -154,7 +198,7 @@ namespace BeLazy.Sleep
                         IsKicked = true,
                         KickedBy = row
                     };
-                    Building_Bed kb = NearestFreeBed(kick, map, taken, kicked);
+                    Building_Bed kb = NearestFreeBed(kick, map, taken, kicked, true);
                     if (kb == null)
                     {
                         kr.Why = "no free bed";
@@ -454,7 +498,7 @@ namespace BeLazy.Sleep
         // Step B of section 13: share a partner's double bed when a slot is free.
         // The partner's bed may be one it is only planned into (couple move-in).
         private static Building_Bed PartnerBed(Pawn pawn, Map map, Dictionary<Building_Bed, List<Pawn>> taken, HashSet<Pawn> kicked,
-            Dictionary<Pawn, Building_Bed> plannedBed, out string reason)
+            Dictionary<Pawn, Building_Bed> plannedBed, bool avoidBedrolls, out string reason)
         {
             reason = null;
             foreach (Pawn partner in PartnersOf(pawn, map))
@@ -464,7 +508,8 @@ namespace BeLazy.Sleep
                 {
                     bed = partner.ownership?.OwnedBed;
                 }
-                if (bed == null || bed.Map != map || bed.SleepingSlotsCount < 2 || bed == pawn.ownership?.OwnedBed)
+                if (bed == null || bed.Map != map || bed.SleepingSlotsCount < 2 || bed == pawn.ownership?.OwnedBed
+                    || (avoidBedrolls && IsBedroll(bed)))
                 {
                     continue;
                 }
@@ -480,7 +525,7 @@ namespace BeLazy.Sleep
         // 15.5 (a): the partner's double bed is full and another slot is held
         // by a non-partner. Kick that non-partner and take the slot.
         private static Building_Bed PartnerKickBed(Pawn pawn, Map map, Dictionary<Building_Bed, List<Pawn>> taken, HashSet<Pawn> kicked,
-            Dictionary<Pawn, Building_Bed> plannedBed, HashSet<Pawn> flaggedSet, out Pawn kick, out string reason)
+            Dictionary<Pawn, Building_Bed> plannedBed, HashSet<Pawn> flaggedSet, bool avoidBedrolls, out Pawn kick, out string reason)
         {
             kick = null;
             reason = null;
@@ -488,7 +533,7 @@ namespace BeLazy.Sleep
             {
                 Building_Bed bed = partner.ownership?.OwnedBed;
                 if (bed == null || bed.Map != map || bed.SleepingSlotsCount < 2 || bed == pawn.ownership?.OwnedBed
-                    || plannedBed.ContainsKey(partner) || taken.ContainsKey(bed))
+                    || plannedBed.ContainsKey(partner) || taken.ContainsKey(bed) || (avoidBedrolls && IsBedroll(bed)))
                 {
                     continue;
                 }
@@ -515,7 +560,7 @@ namespace BeLazy.Sleep
         // kicked. The partner must fit too; a partner who is not flagged moves
         // only out of a single bed (or none).
         private static Building_Bed CoupleBed(Pawn pawn, Map map, Dictionary<Building_Bed, List<Pawn>> taken, HashSet<Pawn> kicked,
-            HashSet<Pawn> done, HashSet<Pawn> flaggedSet, out Pawn kick, out Pawn mover, out string reason)
+            HashSet<Pawn> done, HashSet<Pawn> flaggedSet, bool avoidBedrolls, out Pawn kick, out Pawn mover, out string reason)
         {
             kick = null;
             mover = null;
@@ -535,12 +580,19 @@ namespace BeLazy.Sleep
                 {
                     continue;
                 }
+                // Q193: never split a partner from the one it shares a double bedroll with.
+                Pawn partnerRoll = SharedBedrollPartner(partner, map);
+                if (partnerRoll != null && partnerRoll != pawn)
+                {
+                    continue;
+                }
                 Building_Bed best = null;
                 Pawn bestVictim = null;
                 long bestScore = long.MaxValue;
                 foreach (Building_Bed bed in map.listerBuildings.AllBuildingsColonistOfClass<Building_Bed>())
                 {
-                    if (bed.SleepingSlotsCount < 2 || bed == pawn.ownership?.OwnedBed || bed == partnerOwn || taken.ContainsKey(bed))
+                    if (bed.SleepingSlotsCount < 2 || bed == pawn.ownership?.OwnedBed || bed == partnerOwn || taken.ContainsKey(bed)
+                        || (avoidBedrolls && IsBedroll(bed)))
                     {
                         continue;
                     }
@@ -601,17 +653,52 @@ namespace BeLazy.Sleep
             return null;
         }
 
-        private static Building_Bed NearestFreeBed(Pawn pawn, Map map, Dictionary<Building_Bed, List<Pawn>> taken, HashSet<Pawn> kicked)
+        // Q193: a love partner (either direction) sharing the pawn's double
+        // bedroll on this map. Null means the ordinary single-pawn rules apply.
+        internal static Pawn SharedBedrollPartner(Pawn pawn, Map map)
+        {
+            Building_Bed own = pawn.ownership?.OwnedBed;
+            if (own == null || own.Map != map || !IsBedroll(own) || own.SleepingSlotsCount < 2)
+            {
+                return null;
+            }
+            foreach (Pawn o in own.OwnersForReading)
+            {
+                if (o != pawn && !o.Dead && o.Spawned && o.Map == map && (IsLovePartner(pawn, o) || IsLovePartner(o, pawn)))
+                {
+                    return o;
+                }
+            }
+            return null;
+        }
+
+        // Q193: nearest unowned non-bedroll bed with 2+ slots that both
+        // partners may use together on this map; null when none.
+        internal static Building_Bed FreeDoubleBed(Pawn pawn, Pawn partner, Map map, Dictionary<Building_Bed, List<Pawn>> taken, HashSet<Pawn> kicked)
         {
             Building_Bed best = null;
             int bestDist = int.MaxValue;
             foreach (Building_Bed bed in map.listerBuildings.AllBuildingsColonistOfClass<Building_Bed>())
             {
-                if (bed == pawn.ownership?.OwnedBed)
+                if (bed.SleepingSlotsCount < 2 || IsBedroll(bed) || (taken != null && taken.ContainsKey(bed)))
                 {
                     continue;
                 }
-                if (BedUnfit(pawn, bed, map, taken, kicked) != null)
+                bool owned = false;
+                foreach (Pawn o in bed.OwnersForReading)
+                {
+                    if (kicked == null || !kicked.Contains(o))
+                    {
+                        owned = true;
+                    }
+                }
+                if (owned || BedUnfit(pawn, bed, map, taken, kicked) != null)
+                {
+                    continue;
+                }
+                var tmp = new Dictionary<Building_Bed, List<Pawn>>();
+                AddTaken(tmp, bed, pawn);
+                if (BedUnfit(partner, bed, map, tmp, kicked) != null)
                 {
                     continue;
                 }
@@ -623,6 +710,84 @@ namespace BeLazy.Sleep
                 }
             }
             return best;
+        }
+
+        // Q192 (bl-architecture.md section 17). Vanilla marks its two bedroll defs
+        // (Bedroll, BedrollDouble) with BuildingProperties.bed_caravansCanUse
+        // (verified in lib\Assembly-CSharp.dll and Core XML 2026-12-14).
+        internal static bool IsBedroll(Building_Bed bed)
+        {
+            return bed != null && bed.def.building != null && bed.def.building.bed_caravansCanUse;
+        }
+
+        // First unowned, non-bedroll bed the pawn may use now on this map
+        // (same BedUnfit checks the plan uses, so the alert and the fix agree).
+        internal static Building_Bed FreeBedFor(Pawn pawn, Map map)
+        {
+            foreach (Building_Bed bed in map.listerBuildings.AllBuildingsColonistOfClass<Building_Bed>())
+            {
+                if (bed.OwnersForReading.Count > 0 || IsBedroll(bed))
+                {
+                    continue;
+                }
+                if (BedUnfit(pawn, bed, map, null, null) == null)
+                {
+                    return bed;
+                }
+            }
+            return null;
+        }
+
+        // Nearest fitting bed, a real bed before any bedroll (Q192: a pawn
+        // handed a bedroll while a real bed is free is flagged again). A
+        // bedroll is the fallback, except for a pawn whose own indoor bedroll
+        // on this map is the problem: another bedroll fixes nothing. A kicked
+        // pawn ('anyBedroll') may always fall back to a bedroll.
+        private static Building_Bed NearestFreeBed(Pawn pawn, Map map, Dictionary<Building_Bed, List<Pawn>> taken, HashSet<Pawn> kicked, bool anyBedroll = false)
+        {
+            Building_Bed owned = pawn.ownership?.OwnedBed;
+            bool bedrollOk = anyBedroll || !IsBedroll(owned) || owned.Map != map || IsOutdoors(owned);
+            Building_Bed best = null;
+            Building_Bed bestRoll = null;
+            int bestDist = int.MaxValue;
+            int bestRollDist = int.MaxValue;
+            foreach (Building_Bed bed in map.listerBuildings.AllBuildingsColonistOfClass<Building_Bed>())
+            {
+                if (bed == owned)
+                {
+                    continue;
+                }
+                bool roll = IsBedroll(bed);
+                if (roll && !bedrollOk)
+                {
+                    continue;
+                }
+                if (BedUnfit(pawn, bed, map, taken, kicked) != null)
+                {
+                    continue;
+                }
+                int d = (bed.Position - pawn.Position).LengthHorizontalSquared;
+                if (roll)
+                {
+                    if (d < bestRollDist)
+                    {
+                        bestRollDist = d;
+                        bestRoll = bed;
+                    }
+                }
+                else if (d < bestDist)
+                {
+                    bestDist = d;
+                    best = bed;
+                }
+            }
+            return best ?? bestRoll;
+        }
+
+        private static bool IsOutdoors(Building_Bed bed)
+        {
+            Room room = bed.GetRoom();
+            return room == null || room.PsychologicallyOutdoors;
         }
 
         // Section 13.2 checks. Returns null when the bed fits, else the reason it
