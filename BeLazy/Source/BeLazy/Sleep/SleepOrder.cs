@@ -32,8 +32,10 @@ namespace BeLazy.Sleep
 
                 // 2026-11-17 (bl-architecture.md section 14): never cut off a
                 // pawn who is taking a drug.
-                if (DrugGuard.HoldBack(pawn, "Go to Bed"))
+                bool queue = DrugGuard.IsTakingDrug(pawn, out string drug);
+                if (queue && QueuedOrders.IsQueued(pawn, QueuedOrders.KindSleep))
                 {
+                    Logger.Message(pawn.LabelShortCap + ": Go to Bed already queued behind " + drug + "; not queued twice.");
                     continue;
                 }
 
@@ -46,7 +48,7 @@ namespace BeLazy.Sleep
                 string orderId = Logger.OrderIssued(pawn, "ordered to Go to Bed",
                     "- was " + Logger.DescribeCurrentActivity(pawn), firstOfPress);
                 firstOfPress = false;
-                TrySendToBed(pawn, orderId);
+                TrySendToBed(pawn, orderId, queue ? drug : null);
             }
         }
 
@@ -86,7 +88,7 @@ namespace BeLazy.Sleep
             return true;
         }
 
-        private static void TrySendToBed(Pawn pawn, string orderId)
+        private static void TrySendToBed(Pawn pawn, string orderId, string queueBehind)
         {
             Job job = BedFinder.FindTarget(pawn);
             if (job == null)
@@ -111,9 +113,16 @@ namespace BeLazy.Sleep
             // TryTakeOrderedJob sets playerForced itself (decision 8 is
             // free) and enqueues this job ahead of anything the think tree
             // could insert (5.4) - never EndCurrentJob.
-            if (!pawn.jobs.TryTakeOrderedJob(job))
+            if (!QueuedOrders.TakeOrderedJob(pawn, job, queueBehind != null))
             {
                 Logger.OrderFailedToStart(orderId, pawn, "TryTakeOrderedJob refused " + job.def?.defName);
+                return;
+            }
+
+            // Q222: taking a drug - the job waits in the game's own queue.
+            if (queueBehind != null
+                && QueuedOrders.TrackIfQueued(pawn, job, QueuedOrders.KindSleep, orderId, queueBehind, !isPlaceBedrollJob))
+            {
                 return;
             }
 

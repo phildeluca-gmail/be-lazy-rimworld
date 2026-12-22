@@ -47,12 +47,13 @@ namespace BeLazy.Food
         // ordering) is clear.
         public static bool HasCandidate(Pawn pawn, out string declineReason)
         {
-            Job job = TryFindBestFoodJob(pawn, out _, out _, out declineReason, out _);
+            Job job = TryFindBestFoodJob(pawn, out _, out _, out declineReason, out _, true);
             return job != null;
         }
 
         public static Job TryFindBestFoodJob(Pawn pawn, out int candidateCount,
-            out float bestMoodEffect, out string declineReason, out string chosenLabel)
+            out float bestMoodEffect, out string declineReason, out string chosenLabel,
+            bool stopAtFirst = false)
         {
             candidateCount = 0;
             bestMoodEffect = 0f;
@@ -133,12 +134,22 @@ namespace BeLazy.Food
                 foreach (Thing item in pawn.inventory.innerContainer)
                 {
                     Consider(item, true);
+                    if (stopAtFirst && candidates > 0)
+                    {
+                        break;
+                    }
                 }
             }
 
             foreach (Thing thing in pawn.Map.listerThings.ThingsMatching(
                 ThingRequest.ForGroup(ThingRequestGroup.FoodSourceNotPlantOrTree)))
             {
+                // The button check only needs to know that some meal exists (2026-12-20,
+                // Dubs Performance Analyzer: up to 123 ms per check over every food item).
+                if (stopAtFirst && candidates > 0)
+                {
+                    break;
+                }
                 Consider(thing, false);
             }
 

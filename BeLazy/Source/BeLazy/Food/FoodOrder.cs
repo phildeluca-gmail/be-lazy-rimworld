@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using BeLazy.Core;
 using RimWorld;
 using Verse;
 using Verse.AI;
@@ -39,6 +40,14 @@ namespace BeLazy.Food
                     continue;
                 }
 
+                // Q222: a pawn taking a drug gets the order queued behind it.
+                bool queue = DrugGuard.IsTakingDrug(pawn, out string drug);
+                if (queue && QueuedOrders.IsQueued(pawn, QueuedOrders.KindFood))
+                {
+                    Logger.Message(pawn.LabelShortCap + ": Go Eat already queued behind " + drug + "; not queued twice.");
+                    continue;
+                }
+
                 string was = Logger.DescribeCurrentActivity(pawn);
 
                 Job job = FoodFinder.TryFindBestFoodJob(pawn, out int candidateCount,
@@ -64,10 +73,15 @@ namespace BeLazy.Food
                 // TryTakeOrderedJob sets playerForced itself (5.4) and
                 // enqueues this job ahead of anything the think tree could
                 // insert - never EndCurrentJob.
-                if (!pawn.jobs.TryTakeOrderedJob(job))
+                if (!QueuedOrders.TakeOrderedJob(pawn, job, queue))
                 {
                     Logger.Message(pawn.LabelShortCap + ": Go Eat failed to start - TryTakeOrderedJob refused.");
                     Logger.OrderFailedToStart(orderId, pawn, "TryTakeOrderedJob refused");
+                    continue;
+                }
+
+                if (queue && QueuedOrders.TrackIfQueued(pawn, job, QueuedOrders.KindFood, orderId, drug))
+                {
                     continue;
                 }
 

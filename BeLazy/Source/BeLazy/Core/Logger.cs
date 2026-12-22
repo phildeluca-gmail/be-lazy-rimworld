@@ -140,6 +140,13 @@ namespace BeLazy.Core
             Order("ORDER " + id + " ended (failed to start: " + why + "): " + pawn.LabelShortCap);
         }
 
+        // Q222: the job was queued behind the pawn's drug; the started and ended
+        // lines follow when it begins (QueuedOrders).
+        public static void OrderQueued(string id, Pawn pawn, Job job, string behind)
+        {
+            Order("ORDER " + id + " queued: " + pawn.LabelShortCap + " " + job.def?.defName + " " + job.targetA + " behind " + behind);
+        }
+
         // Call straight after TryTakeOrderedJob returned true. When the job
         // is the pawn's current one, writes the started line and hangs the
         // ended line on the pawn's JobDriver through AddFinishAction

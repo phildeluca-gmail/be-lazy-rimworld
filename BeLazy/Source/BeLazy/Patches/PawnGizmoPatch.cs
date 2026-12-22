@@ -40,6 +40,15 @@ namespace BeLazy.Patches
     // fires (GizmoGridDrawer calls ProcessInput on interactedGiz
     // unconditionally, separately from the group loop), so the order
     // still reaches every selected pawn through Execute's own foreach.
+    // Loads the three button textures once at startup (GetGizmos runs very often).
+    [StaticConstructorOnStartup]
+    public static class BeLazyGizmoIcons
+    {
+        public static readonly UnityEngine.Texture2D GoToBed = ContentFinder<UnityEngine.Texture2D>.Get("UI/BeLazy/GoToBed", true);
+        public static readonly UnityEngine.Texture2D GetRecd = ContentFinder<UnityEngine.Texture2D>.Get("UI/BeLazy/GetRecd", true);
+        public static readonly UnityEngine.Texture2D GoEat = ContentFinder<UnityEngine.Texture2D>.Get("UI/BeLazy/GoEat", true);
+    }
+
     [HarmonyPatch(typeof(Pawn), nameof(Pawn.GetGizmos))]
     public static class PawnGizmoPatch
     {
@@ -59,16 +68,13 @@ namespace BeLazy.Patches
                 yield break;
             }
 
-            // Icons are two existing, already-verified-safe generic button
-            // textures carried over from Standard Cargo for Vehicles'
-            // VehicleGizmoPatch.cs, loaded with reportFailure: false. No
-            // themed icon exists in TexCommand for sleep or recreation, and
-            // bl-architecture.md gives no icon instruction of its own.
+            // Icons are the mod's own textures (Textures/UI/BeLazy, Q221),
+            // loaded once in BeLazyGizmoIcons rather than on every call.
             yield return new Command_Action
             {
                 defaultLabel = "Go to Bed",
                 defaultDesc = "Sends the selected pawns to bed now, beating the timetable. Each pawn finds the best bed it can on its own, the same way vanilla would, and sleeps until 100% rest or until something would normally wake it.",
-                icon = ContentFinder<UnityEngine.Texture2D>.Get("UI/Buttons/OpenStatsReport", false),
+                icon = BeLazyGizmoIcons.GoToBed,
                 groupKey = GoToBedGroupKey,
                 alsoClickIfOtherInGroupClicked = false,
                 action = () => SleepOrder.Execute(SelectedColonists())
@@ -78,7 +84,7 @@ namespace BeLazy.Patches
             {
                 defaultLabel = "Get Rec'd",
                 defaultDesc = "Sends the selected pawns to do the best recreation each can find right now, ranked the same way vanilla ranks a pawn's own choice. A pawn for whom nothing answers is named on screen.",
-                icon = ContentFinder<UnityEngine.Texture2D>.Get("UI/Buttons/Rename", false),
+                icon = BeLazyGizmoIcons.GetRecd,
                 groupKey = GetRecdGroupKey,
                 alsoClickIfOtherInGroupClicked = false,
                 action = () => JoyOrder.Execute(SelectedColonists())
@@ -91,15 +97,14 @@ namespace BeLazy.Patches
             // via FoodAvailabilityCache) is as expensive as finding a meal
             // outright, so it is throttled to once per pawn per 60 ticks
             // rather than run at GetGizmos' own draw-call frequency - see
-            // FoodAvailabilityCache. Icon reused from "Go to Bed" - no
-            // themed icon exists in TexCommand for eating either, same as
-            // the other two.
+            // FoodAvailabilityCache. Icon is the mod's own GoEat
+            // texture.
             bool hasFood = FoodAvailabilityCache.HasFoodItWillEat(__instance, out string noFoodReason);
             yield return new Command_Action
             {
                 defaultLabel = "Go Eat",
                 defaultDesc = "Sends the selected pawns to eat the best meal each can find right now - the one with the best mood effect, nearest first on a tie. Stops after one meal.",
-                icon = ContentFinder<UnityEngine.Texture2D>.Get("UI/Buttons/OpenStatsReport", false),
+                icon = BeLazyGizmoIcons.GoEat,
                 groupKey = GoEatGroupKey,
                 alsoClickIfOtherInGroupClicked = false,
                 Disabled = !hasFood,

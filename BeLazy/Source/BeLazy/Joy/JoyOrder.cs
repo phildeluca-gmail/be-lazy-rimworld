@@ -39,8 +39,10 @@ namespace BeLazy.Joy
 
                 // 2026-11-17 (bl-architecture.md section 14): never cut off a
                 // pawn who is taking a drug.
-                if (Core.DrugGuard.HoldBack(pawn, "Get Rec'd"))
+                bool queue = Core.DrugGuard.IsTakingDrug(pawn, out string drug);
+                if (queue && Core.QueuedOrders.IsQueued(pawn, Core.QueuedOrders.KindJoy))
                 {
+                    Logger.Message(pawn.LabelShortCap + ": Get Rec'd already queued behind " + drug + "; not queued twice.");
                     continue;
                 }
 
@@ -52,7 +54,7 @@ namespace BeLazy.Joy
                     "- was " + Logger.DescribeCurrentActivity(pawn), firstOfPress);
                 firstOfPress = false;
 
-                if (!TryRank(pawn, givers, orderId, out string outcome))
+                if (!TryRank(pawn, givers, orderId, queue ? drug : null, out string outcome))
                 {
                     Logger.OrderFailedToStart(orderId, pawn, outcome);
                     if (failed == null)
@@ -108,7 +110,7 @@ namespace BeLazy.Joy
         // state should get the same answer twice. No logging in this loop -
         // it runs per pawn per press, over up to a few dozen JoyGiverDefs,
         // and CLAUDE.md's standing rule is explicit about that shape.
-        private static bool TryRank(Pawn pawn, List<JoyGiverDef> givers, string orderId, out string outcome)
+        private static bool TryRank(Pawn pawn, List<JoyGiverDef> givers, string orderId, string queueBehind, out string outcome)
         {
             JoyToleranceSet tolerances = pawn.needs.joy.tolerances;
             var candidates = new List<(JoyGiverDef def, float weight)>();
@@ -158,8 +160,16 @@ namespace BeLazy.Joy
                 // read anywhere in that path.
                 job.ignoreJoyTimeAssignment = true;
 
-                if (pawn.jobs.TryTakeOrderedJob(job))
+                if (Core.QueuedOrders.TakeOrderedJob(pawn, job, queueBehind != null))
                 {
+                    // Q222: taking a drug - the job waits in the game's own queue.
+                    if (queueBehind != null
+                        && Core.QueuedOrders.TrackIfQueued(pawn, job, Core.QueuedOrders.KindJoy, orderId, queueBehind))
+                    {
+                        outcome = null;
+                        return true;
+                    }
+
                     // bl-architecture.md 5.2b - watch this pawn so the job
                     // is ended once Need_Joy.CurLevel is full, which some
                     // JobDrivers (RimWorld.JobDriver_Reading, confirmed by
